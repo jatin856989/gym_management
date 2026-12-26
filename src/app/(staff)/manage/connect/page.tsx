@@ -1,0 +1,15 @@
+import { env } from "../../../../lib/env";
+import { saveConnections } from "../../../../server/manage-actions";
+import { secrets } from "../../../../server/connections";
+import { TEMPLATES } from "../../../../server/notify";
+import { asGym } from "../../../../server/session";
+import { PushToggle } from "../../../../ui/push";
+import { ActionForm } from "../../../form";
+export default async function Connect() {
+  const d = await asGym("settings.write", async (tx, s) => ({ id: s.gymId, g: (await tx.query("SELECT whatsapp_mode, whatsapp_phone_id FROM gyms")).rows[0], has: await secrets(tx, s.gymId), log: (await tx.query("SELECT status, count(*)::int AS n FROM messages WHERE created_at > now() - interval '7 days' GROUP BY 1")).rows as { status: string; n: number }[], failed: (await tx.query("SELECT template, error FROM messages WHERE status='failed' ORDER BY created_at DESC LIMIT 5")).rows }));
+  const key = (name: keyof typeof d.has, label: string) => ({ name, label, type: "password", autoComplete: "off", hint: d.has[name] ? "Saved. Leave empty to keep it." : "Not added yet" });
+  return <div className="grid items-start gap-6 lg:grid-cols-2"><section className="card"><h2 className="mb-3">WhatsApp and Razorpay</h2><ActionForm action={saveConnections} submit="Save connections" fields={[{ name: "mode", label: "WhatsApp messages", defaultValue: d.g.whatsapp_mode, options: [{ value: "manual", label: "One tap: staff send each message" }, { value: "auto", label: "Automatic: the app sends them" }] }, { name: "phoneId", label: "WhatsApp phone number ID", inputMode: "numeric", defaultValue: d.g.whatsapp_phone_id ?? "" }, key("waToken", "WhatsApp access token"), key("waAppSecret", "Meta app secret"), key("rzpKeyId", "Razorpay key ID"), key("rzpSecret", "Razorpay key secret"), key("rzpWebhook", "Razorpay webhook secret")]} /></section>
+    <div className="space-y-6"><PushToggle publicKey={env().VAPID_PUBLIC_KEY ?? ""} /><section className="card"><h2>Webhook addresses</h2><p className="mt-2 text-dim">Razorpay, event payment_link.paid</p><code className="break-all">{env().APP_URL}/api/webhooks/razorpay/{d.id}</code><p className="mt-3 text-dim">WhatsApp, field messages</p><code className="break-all">{env().APP_URL}/api/webhooks/whatsapp</code></section>
+      <section className="card"><h2>Messages in the last 7 days</h2>{d.log.length ? <p className="mt-2">{d.log.map((l) => `${l.n} ${l.status}`).join(", ")}</p> : <p className="mt-2 text-dim">None sent yet.</p>}{d.failed.map((f, i) => <p key={i} className="mt-1 text-sm text-alert">{f.template}: {f.error}</p>)}</section>
+      <details className="card"><summary className="font-semibold">Message templates to submit to Meta</summary><p className="mt-2 text-sm text-dim">Create each one in English with exactly this name and text.</p><dl className="mt-3 space-y-3 text-sm">{Object.entries(TEMPLATES).map(([k, t]) => <div key={k}><dt className="font-semibold">{k}</dt><dd className="text-dim">{t.wa}</dd></div>)}</dl></details></div></div>;
+}
